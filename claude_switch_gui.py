@@ -1,7 +1,7 @@
 """Claude 桌面端一键切换账号 —— 图形界面版。
 
 单击账号卡片就切换；卡片上显示每个账号的 5 小时额度和周额度（来自桌面端自己的用量记录，
-见 plan_usage.py），可以改名。切换、添加、撤销的具体做法都在 claude_switch.py 里，这里只管界面。
+见 plan_usage.py），可以改名和删除。切换、添加、撤销、删除的具体做法都在 claude_switch.py 里，这里只管界面。
 
 桌面图标用 pythonw.exe 打开它，不弹黑窗口。测试时可以加 --data-dir / --store / --no-app，
 含义和 claude_switch.py 一样。
@@ -169,30 +169,46 @@ class QueueWriter:
 
 
 class Card:
-    """一个账号一张卡片，整张画在画布上：四角瞄准框、两条带刻度的额度条。单击切换，「改名」单独处理。"""
+    """一个账号一张卡片，整张画在画布上：四角瞄准框、两条带刻度的额度条。单击切换，「改名」「删除」单独处理。"""
 
     HEIGHT = 128
 
     def __init__(self, app, parent, key: str):
         self.app, self.key = app, key
         self.hover = False
+        self.hot = False
+        self.action_hover = None
         self.canvas = tk.Canvas(parent, width=app.px(MAIN), height=app.px(self.HEIGHT), bg=PANEL,
                                 highlightthickness=0, cursor="hand2")
         self.canvas.bind("<Enter>", lambda _: self.set_hover(True))
         self.canvas.bind("<Leave>", lambda _: self.set_hover(False))
         self.canvas.bind("<Button-1>", self.on_click)
-        self.canvas.tag_bind("rename", "<Enter>", lambda _: self.canvas.itemconfigure("rename", fill=RED))
-        self.canvas.tag_bind("rename", "<Leave>", lambda _: self.canvas.itemconfigure("rename", fill=DIM))
+        self.canvas.tag_bind("rename", "<Enter>", lambda _: self.set_action_hover("rename"))
+        self.canvas.tag_bind("rename", "<Leave>", lambda _: self.set_action_hover(None))
+        self.canvas.tag_bind("delete", "<Enter>", lambda _: self.set_action_hover("delete"))
+        self.canvas.tag_bind("delete", "<Leave>", lambda _: self.set_action_hover(None))
 
     def set_hover(self, hover: bool) -> None:
         if hover != self.hover:
             self.hover = hover
+            if not hover:
+                self.action_hover = None
             self.app.render()
+
+    def set_action_hover(self, action) -> None:
+        if action != self.action_hover:
+            self.action_hover = action
+            for tag in ("rename", "delete"):
+                self.canvas.itemconfigure(tag, fill=RED if action == tag else DIM)
+            self.canvas.configure(cursor="hand2" if (action or self.hot) else "arrow")
 
     def on_click(self, _event) -> None:
         current = self.canvas.find_withtag("current")
-        if current and "rename" in self.canvas.gettags(current[0]):
+        tags = self.canvas.gettags(current[0]) if current else ()
+        if "rename" in tags:
             self.app.on_rename(self.key)
+        elif "delete" in tags:
+            self.app.on_delete(self.key)
         else:
             self.app.on_card(self.key)
 
@@ -202,8 +218,12 @@ class Card:
         w, h = px(MAIN), px(self.HEIGHT)
         unsaved = self.key == UNSAVED
         hot = self.hover and not busy and (unsaved or not active)
+        can_edit = self.hover and not busy and not unsaved
+        self.hot = hot
+        if not can_edit:
+            self.action_hover = None
         c.delete("all")
-        c.configure(bg=PANEL_HOT if hot else PANEL, cursor="hand2" if hot else "arrow")
+        c.configure(bg=PANEL_HOT if hot else PANEL, cursor="hand2" if (hot or self.action_hover) else "arrow")
         blink = int(time.time() * 4) % 2  # 切换中瞄准框闪烁
         corner = ((AMBER if blink else LINE) if switching else AMBER if unsaved else BRIGHT if active
                   else RED if hot else LINE)
@@ -216,33 +236,46 @@ class Card:
         name = "未保存的当前账号" if unsaved else label
         item = c.create_text(c.bbox(index)[2] + px(10), top, text=name, font=font(name, 15, True),
                              fill=AMBER if unsaved else BRIGHT, anchor="w")
-        if hot and not unsaved:
-            c.create_text(c.bbox(item)[2] + px(12), top + px(1), text="✎ 改名", font=font("改名", 9), fill=DIM,
-                          anchor="w", tags="rename")
         if switching:
-            self.tag(right, top, f"» LINKING{'.' * (int(time.time() * 2) % 4):<3}", AMBER)
+            tag_x0 = self.tag(right, top, f"» LINKING{'.' * (int(time.time() * 2) % 4):<3}", AMBER)
         elif unsaved:
-            self.tag(right, top, "◉ 未保存 · 单击保存", BG, fill=AMBER)
+            tag_x0 = self.tag(right, top, "◉ 未保存 · 单击保存", BG, fill=AMBER)
         elif active:
-            self.tag(right, top, "● LOCKED", BG, fill=BRIGHT)
+            tag_x0 = self.tag(right, top, "● LOCKED", BG, fill=BRIGHT)
         elif hot:
-            self.tag(right, top, "◎ ACQUIRE ▸ 切换", RED)
+            tag_x0 = self.tag(right, top, "◎ ACQUIRE ▸ 切换", RED)
         else:
-            self.tag(right, top, "STANDBY", DIM)
+            tag_x0 = self.tag(right, top, "STANDBY", DIM)
+        if can_edit:
+            rename_color = RED if self.action_hover == "rename" else DIM
+            delete_color = RED if self.action_hover == "delete" else DIM
+            r_item = c.create_text(c.bbox(item)[2] + px(12), top + px(1), text="✎ 改名", font=font("改名", 9),
+                                   fill=rename_color, anchor="w", tags="rename")
+            d_item = c.create_text(c.bbox(r_item)[2] + px(12), top + px(1), text="✕ 删除", font=font("删除", 9),
+                                   fill=delete_color, anchor="w", tags="delete")
+            if c.bbox(d_item)[2] > tag_x0 - px(10):
+                # 账号名较长时放到第二行右侧，避免和右上角状态标签重叠
+                c.delete(r_item, d_item)
+                d_item = c.create_text(right, px(48), text="✕ 删除", font=font("删除", 9),
+                                       fill=delete_color, anchor="e", tags="delete")
+                c.create_text(c.bbox(d_item)[0] - px(12), px(48), text="✎ 改名", font=font("改名", 9),
+                              fill=rename_color, anchor="e", tags="rename")
         saved = "UNSAVED" if unsaved else f"SAVED {saved_at}"
         data = f"DATA {ago(now - usage.sampled_at)}" if usage else "DATA --"
         c.create_text(left, px(48), text=f"UID {account[:8]}  ·  {saved}  ·  {data}", font=(MONO, 9), fill=DIM, anchor="w")
         self.meter(px(78), "5H", usage.five_hour if usage else None, now)
         self.meter(px(106), "7D", usage.weekly if usage else None, now)
 
-    def tag(self, x, y, text, color, fill=None) -> None:
-        """右上角的状态字；给了 fill 就是实心色块。"""
+    def tag(self, x, y, text, color, fill=None) -> int:
+        """右上角的状态字；给了 fill 就是实心色块。返回左边界坐标。"""
         c, px = self.canvas, self.app.px
         pad = px(8) if fill else 0
         item = c.create_text(x - pad, y, text=text, font=font(text, 9, True, hud=True), fill=color, anchor="e")
+        x0, y0, x1, y1 = c.bbox(item)
         if fill:
-            x0, y0, x1, y1 = c.bbox(item)
             c.tag_lower(c.create_rectangle(x0 - pad, y0 - px(2), x1 + pad, y1 + px(2), fill=fill, outline=""), item)
+            return x0 - pad
+        return x0
 
     def meter(self, y, key, window, now) -> None:
         """一条额度：名称 + 细条（下面带 10 格刻度）+ 剩余百分比 + 恢复时间。"""
@@ -756,6 +789,32 @@ class App:
 
         self.guarded(go)
 
+    def on_delete(self, key: str) -> None:
+        if self.refuse_if_busy():
+            return
+        profile = cs.find(self.profiles, label=key)
+        if profile is None:
+            return
+        if profile.account == self.current:
+            message = (f"「{key}」是桌面端当前正在登录的账号。\n\n"
+                       "删除后只会移除本工具里保存的副本，不会退出或关闭桌面端（卡片会变为未保存状态）。")
+        else:
+            message = f"确定删除已保存的账号「{key}」吗？\n\n只会删除本工具里保存的副本，不会影响桌面端当前状态；以后需要可以重新添加。"
+        if not self.confirm("删除账号", message, danger=True):
+            return
+
+        def go():
+            old_stdout = sys.stdout
+            sys.stdout = QueueWriter(self.events)
+            try:
+                cs.cmd_delete(self.env, key)
+            finally:
+                sys.stdout = old_stdout
+            self.reload()
+            self.render()
+
+        self.guarded(go)
+
     def on_add(self) -> None:
         if self.refuse_if_busy():
             return
@@ -825,14 +884,15 @@ class App:
 
     # ---------- 对话框 ----------
 
-    def dialog(self, title: str, message: str, entry_text=None):
+    def dialog(self, title: str, message: str, entry_text=None, danger: bool = False):
         """统一风格的小对话框；entry_text 不是 None 时带输入框。确认返回输入的文字（或 True），取消返回 None。"""
         px = self.px
-        top = tk.Toplevel(self.root, bg=BG, highlightthickness=1, highlightbackground=BRIGHT)
+        accent = RED if danger else BRIGHT
+        top = tk.Toplevel(self.root, bg=BG, highlightthickness=1, highlightbackground=accent)
         top.overrideredirect(True)
         top.transient(self.root)
         top.attributes("-topmost", True)
-        tk.Label(top, text=f"▌{title}", font=font(title, 11, True), fg=BRIGHT, bg=BG, anchor="w") \
+        tk.Label(top, text=f"▌{title}", font=font(title, 11, True), fg=accent, bg=BG, anchor="w") \
             .pack(fill="x", padx=px(16), pady=(px(12), px(6)))
         tk.Label(top, text=message, font=font(message, 10), fg=SOFT, bg=BG, anchor="w", justify="left",
                  wraplength=px(420)).pack(fill="x", padx=px(16))
@@ -853,7 +913,7 @@ class App:
         row = tk.Frame(top, bg=BG)
         row.pack(fill="x", padx=px(16), pady=px(12))
         self.button(row, "取消 Esc", top.destroy, SOFT).pack(side="right")
-        self.button(row, "确认 Enter", ok, BRIGHT).pack(side="right", padx=(0, px(8)))
+        self.button(row, "确认删除 Enter" if danger else "确认 Enter", ok, accent).pack(side="right", padx=(0, px(8)))
         top.bind("<Return>", ok)
         top.bind("<Escape>", lambda _: top.destroy())
         top.update_idletasks()
@@ -873,8 +933,8 @@ class App:
         value = self.dialog(title, message, initial)
         return value.strip() if value else None
 
-    def confirm(self, title: str, message: str) -> bool:
-        return bool(self.dialog(title, message))
+    def confirm(self, title: str, message: str, danger: bool = False) -> bool:
+        return bool(self.dialog(title, message, danger=danger))
 
 
 def build_parser(description: str) -> argparse.ArgumentParser:

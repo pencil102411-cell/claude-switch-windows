@@ -20,6 +20,7 @@
     python claude_switch.py add 名字     添加新账号（会打开登录界面）
     python claude_switch.py undo         撤销上一次切换或添加
     python claude_switch.py rename 旧名 新名  给已保存的账号改名
+    python claude_switch.py delete 名字  删除已保存的账号
 
 图形界面版见 claude_switch_gui.py。
 """
@@ -484,6 +485,27 @@ def cmd_rename(env: Env, old: str, new: str) -> None:
     print(f"已把「{old}」改名为「{new}」。")
 
 
+def cmd_delete(env: Env, label: str) -> None:
+    """删除已保存的账号；只删本工具自己的文件，不用关桌面端。"""
+    profiles = load_profiles(env)
+    profile = find(profiles, label=label)
+    if profile is None:
+        raise Stop(f"没有叫「{label}」的已保存账号。")
+    try:
+        account, _ = login_of(read_config(env))
+    except Stop:
+        account = None
+    if account == profile.account:
+        message = f"「{label}」是当前正在登录的账号。删除后只移除本工具里保存的副本，不会退出桌面端。"
+    else:
+        message = f"删除已保存的账号「{label}」（只移除本工具里保存的副本，以后可以重新添加）。"
+    if not confirm(env, message):
+        print("已取消，没有做任何改动。")
+        return
+    remove(profile.path)
+    print(f"已删除账号「{label}」。")
+
+
 def cmd_undo(env: Env) -> None:
     folder = latest_backup(env)
     if folder is None:
@@ -522,6 +544,8 @@ def menu(env: Env) -> None:
     print("  A. 添加一个新账号")
     if account and current is None:
         print("  S. 保存当前登录的账号")
+    if profiles:
+        print("  D. 删除一个已保存的账号")
     print("  U. 撤销上一次切换或添加")
     choice = sync.ask("\n输入编号或字母再按回车；直接按回车退出\n> ").strip().lower()
     if not choice:
@@ -542,6 +566,19 @@ def menu(env: Env) -> None:
         cmd_add(env, label, save_current_as)
     elif choice == "s" and account and current is None:
         cmd_save(env, ask_label("给当前账号起个名字（比如「工作号」）：\n> "))
+    elif choice == "d" and profiles:
+        print()
+        for number, profile in enumerate(profiles, 1):
+            mark = "（当前）" if current and profile.account == current.account else ""
+            print(f"  {number}. {profile.label}{mark}")
+        pick = ask_label("\n输入要删除的账号编号或名字；直接按回车取消\n> ")
+        if not pick:
+            return
+        if pick.isdigit() and 1 <= int(pick) <= len(profiles):
+            target = profiles[int(pick) - 1].label
+        else:
+            target = pick
+        cmd_delete(env, target)
     elif choice == "u":
         cmd_undo(env)
     else:
@@ -553,7 +590,7 @@ def main() -> int:
     here = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description="Claude 桌面端一键切换账号")
     parser.add_argument("command", nargs="?", default="menu",
-                        choices=["menu", "list", "save", "switch", "add", "undo", "rename"])
+                        choices=["menu", "list", "save", "switch", "add", "undo", "rename", "delete"])
     parser.add_argument("label", nargs="?", default=None, help="账号名字")
     parser.add_argument("new_label", nargs="?", default=None, help="新名字（rename 用）")
     parser.add_argument("--yes", action="store_true", help="不再逐项确认")
@@ -581,7 +618,7 @@ def main() -> int:
     try:
         if not env.data_dir.is_dir():
             raise Stop("没找到 Claude 桌面端的数据文件夹，这台电脑上可能没装桌面端。")
-        if args.command in ("save", "switch", "add") and not args.label:
+        if args.command in ("save", "switch", "add", "delete") and not args.label:
             raise Stop(f"请在 {args.command} 后面写上账号名字。")
         if args.command == "rename" and not (args.label and args.new_label):
             raise Stop("用法：rename 旧名字 新名字")
@@ -593,6 +630,7 @@ def main() -> int:
             "add": lambda: cmd_add(env, args.label),
             "undo": lambda: cmd_undo(env),
             "rename": lambda: cmd_rename(env, args.label, args.new_label),
+            "delete": lambda: cmd_delete(env, args.label),
         }[args.command]()
         code = 0
     except Stop as reason:
