@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+MSIX_DATA_DIR = "anthropicpbc.claude_fnn82j28hfe8t"
 LOCAL_PREFIX = "local_"
 DELETED_PREFIX = "deleted_"
 
@@ -64,8 +65,12 @@ class Action:
 
 
 def default_data_dir() -> Path:
-    """桌面端数据文件夹：新版在 %LOCALAPPDATA%\\Claude-Data\\claude_*，老版在 %APPDATA%\\Claude。"""
-    moved = sorted(Path(os.environ["LOCALAPPDATA"]).glob("Claude-Data/claude_*/config.json"))
+    """优先使用新版商店包的配置，再查找旧版目录。"""
+    base = Path(os.environ["LOCALAPPDATA"]) / "Claude-Data"
+    package = base / MSIX_DATA_DIR
+    if (package / "config.json").is_file():
+        return package
+    moved = sorted(base.glob("claude_*/config.json"))
     if moved:
         return moved[0].parent
     return Path(os.environ["APPDATA"]) / "Claude"
@@ -198,6 +203,7 @@ def desktop_processes():
         pid, _, path = line.strip().partition("\t")
         path = path.lower()
         if pid.isdigit() and path.endswith("\\claude.exe") and (
+            "\\windowsapps\\anthropicpbc.claude_" in path or
             "\\windowsapps\\claude_" in path or "\\anthropicclaude\\" in path
         ):
             pids.append(int(pid))

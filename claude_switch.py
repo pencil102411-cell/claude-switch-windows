@@ -74,6 +74,8 @@ class Env:
 
     @property
     def backups(self) -> Path:
+        if self.data_dir.name.lower() == sync.MSIX_DATA_DIR:
+            return self.store / "backups-msix"
         return self.store / "backups"
 
 

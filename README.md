@@ -13,7 +13,11 @@ Windows 上给 Claude 桌面端用的一键切换账号工具，带一个终端�
 
 ## 原理
 
-桌面端的数据文件夹：新版在 `%LOCALAPPDATA%\Claude-Data\claude_<编号>`，老版本在 `%APPDATA%\Claude`，工具会自动找。下面用 `<数据文件夹>` 指代。
+工具按以下顺序查找 Claude 桌面端的配置文件。下文用 `<数据文件夹>` 指代所选目录。
+
+1. 新版商店包 `%LOCALAPPDATA%\Claude-Data\anthropicpbc.claude_fnn82j28hfe8t` 下有 `config.json` 时，优先使用这里。
+2. 否则查找 `%LOCALAPPDATA%\Claude-Data\claude_<编号>\config.json`。
+3. 找不到以上配置时，使用 `%APPDATA%\Claude`。
 
 **会话列表为什么换了账号就看不到？** 桌面端把 Code 标签页的会话列表按账号分开存放：
 
@@ -76,6 +80,13 @@ $s.Save()
 
 有更多账号就重复上面的步骤。
 
+### 已经登录，工具还在等待怎么办？
+
+如果控制台已显示「检测到登录成功」，等约一分钟让桌面端写完登录信息即可。如果一直显示「等待登录」，旧版工具可能还在读取升级前的目录。
+
+- 先结束本次等待再更新工具。点击「取消等待登录」或等到超时会尝试恢复添加前的状态，刚登录的账号可能需要重新登录。
+- 更新后重新打开工具。如果看到「未保存的当前账号」，单击卡片并命名即可保存，保存时会重启 Claude 桌面端。要再登录另一个账号时，才需要点「添加账号」。
+
 ### 以后切换
 
 单击要切换到的账号卡片，不用再确认。十几秒后桌面端会以那个账号重新打开，会话列表也已经同步好了。
@@ -125,10 +136,13 @@ python sync_sessions.py --one-click  关闭桌面端 → 同步 → 重新打开
 
 ## 文件存放位置
 
+新版商店包和旧版目录分别保留登录状态备份。「撤销上次」只会从当前版本对应的备份目录恢复，避免把旧配置写入新版目录。
+
 | 内容 | 位置 |
 |---|---|
 | 保存的账号（含加密的登录令牌） | `%LOCALAPPDATA%\claude-switch\profiles` |
-| 每次切换前的登录状态备份（保留最近 10 份） | `%LOCALAPPDATA%\claude-switch\backups` |
+| 新版商店包的登录状态备份（最近 10 份） | `%LOCALAPPDATA%\claude-switch\backups-msix` |
+| 旧版目录的登录状态备份（最近 10 份） | `%LOCALAPPDATA%\claude-switch\backups` |
 | 会话列表同步前的备份 | 工具文件夹里的 `backups` |
 
 登录令牌是用这台电脑、这个 Windows 用户专属的密钥加密的，拷到别的电脑或别的用户下用不了。即便如此，也不要把 `%LOCALAPPDATA%\claude-switch` 发给别人。
